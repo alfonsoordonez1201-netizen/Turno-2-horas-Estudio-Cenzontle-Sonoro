@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Barlow_Condensed, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
 
 import { DevBanner } from '@/components/dev-banner';
@@ -15,21 +16,24 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(await siteUrl()),
-    title: { default: site.name, template: `%s · ${site.name}` },
+    title: { default: `${site.name} · Accesorios y reparación de celulares`, template: `%s · ${site.name}` },
     description: site.description,
     // the logo, else the name's initials on the brand colour (src/app/site-icon.svg): every site has an icon
     icons: { icon: site.logo || '/site-icon.svg' },
   };
 }
 
-// Fonts (design.md §1): `const heading = <Face>({ subsets: ['latin'], variable: '--font-heading' })` from
-// `next/font/google` (and `--font-body`), then both `.variable` classes in the <html> className below.
-const fonts = '';
+// Tipografía técnica: Barlow Condensed (títulos, rótulos de etiqueta), Space Grotesk (texto) y JetBrains Mono
+// (códigos, SKU, precios).
+const heading = Barlow_Condensed({ subsets: ['latin'], weight: ['500', '600', '700', '800'], variable: '--font-heading' });
+const body = Space_Grotesk({ subsets: ['latin'], variable: '--font-body' });
+const code = JetBrains_Mono({ subsets: ['latin'], variable: '--font-code' });
+const fonts = `${heading.variable} ${body.variable} ${code.variable}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html className={fonts} lang="en">
-      <body className="flex min-h-dvh flex-col bg-white font-sans text-zinc-900 antialiased">
+    <html className={fonts} lang="es">
+      <body className="flex min-h-dvh flex-col bg-zinc-50 font-sans text-zinc-900 antialiased">
         <SiteHeader />
         <div className="flex-1">{children}</div>
         <SiteFooter />

@@ -1,0 +1,1 @@
+CREATE INDEX `purchases_part_idx` ON `purchases` (`part_id`);

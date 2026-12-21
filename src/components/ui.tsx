@@ -5,12 +5,12 @@ import type { ReactNode } from 'react';
 
 export const button = {
   primary:
-    'inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:opacity-90 focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-50',
+    'inline-flex items-center justify-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white shadow-sm outline-none transition-colors hover:bg-brand-dark focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
   secondary:
-    'inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-50',
+    'inline-flex items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-zinc-800 outline-none transition-colors hover:border-brand hover:text-brand focus-visible:ring-2 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-50',
 };
 export const input =
-  'mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 outline-none transition-colors focus:border-brand focus:ring-2 focus:ring-brand/20';
+  'mt-1.5 w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-base outline-none transition-colors focus:border-brand focus:ring-2 focus:ring-brand/20';
 
 /** An app page: the soft surface, the title row (title, one line, the main action), then the content. */
 export function AppPage(props: {
@@ -24,7 +24,7 @@ export function AppPage(props: {
       <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">{props.title}</h1>
+            <h1 className="font-display text-3xl font-bold uppercase tracking-tight sm:text-4xl">{props.title}</h1>
             {props.description && <p className="mt-1 text-zinc-600">{props.description}</p>}
           </div>
           {props.action}
@@ -44,11 +44,11 @@ export function Card(props: {
 }) {
   return (
     <section
-      className={`min-w-0 rounded-xl border border-zinc-200 bg-white shadow-sm ${props.className ?? ''}`}
+      className={`min-w-0 rounded-lg border border-zinc-300 bg-white shadow-sm ${props.className ?? ''}`}
     >
       {props.title && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-4 py-3 sm:px-6">
-          <h2 className="font-medium">{props.title}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-100/70 px-4 py-3 sm:px-6">
+          <h2 className="font-display text-lg font-semibold uppercase tracking-wide">{props.title}</h2>
           {props.action}
         </div>
       )}
@@ -60,26 +60,26 @@ export function Card(props: {
 /** One figure of a dashboard: put 2–4 in `grid gap-4 sm:grid-cols-2 lg:grid-cols-4`. */
 export function Stat(props: { label: ReactNode; value: ReactNode; hint?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-      <p className="text-sm text-zinc-500">{props.label}</p>
-      <p className="mt-2 text-3xl font-semibold tabular-nums">{props.value}</p>
-      {props.hint && <p className="mt-1 text-sm text-zinc-500">{props.hint}</p>}
+    <div className="rounded-lg border border-zinc-300 border-t-4 border-t-brand bg-white p-5 shadow-sm">
+      <p className="font-code text-xs font-medium uppercase tracking-wide text-zinc-600">{props.label}</p>
+      <p className="mt-2 font-code text-3xl font-bold tabular-nums">{props.value}</p>
+      {props.hint && <p className="mt-1 text-sm text-zinc-600">{props.hint}</p>}
     </div>
   );
 }
 
 const tones = {
-  green: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
-  amber: 'bg-amber-50 text-amber-800 ring-amber-600/20',
-  red: 'bg-red-50 text-red-700 ring-red-600/20',
-  blue: 'bg-sky-50 text-sky-700 ring-sky-600/20',
-  gray: 'bg-zinc-100 text-zinc-600 ring-zinc-500/20',
+  green: 'bg-accent text-ink ring-ok-ink/30',
+  amber: 'bg-warn text-zinc-950 ring-amber-700/30',
+  red: 'bg-danger text-white ring-danger',
+  blue: 'bg-brand text-white ring-brand',
+  gray: 'bg-zinc-200 text-zinc-700 ring-zinc-400/40',
 };
-/** A status pill: green = done/paid, amber = pending, red = overdue/failed, blue = new/in progress, gray = draft. */
+/** A status pill, solid so it reads at a glance: green (lime) = available/done/paid, amber = pending/few left, red = reserved/overdue/out, blue = new/in progress, gray = draft. */
 export function Badge(props: { tone?: keyof typeof tones; children: ReactNode }) {
   return (
     <span
-      className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tones[props.tone ?? 'gray']}`}
+      className={`inline-flex items-center rounded-sm px-2 py-0.5 font-code text-xs font-bold uppercase tracking-wide ring-1 ring-inset ${tones[props.tone ?? 'gray']}`}
     >
       {props.children}
     </span>
@@ -90,7 +90,7 @@ export function Badge(props: { tone?: keyof typeof tones; children: ReactNode })
 export function EmptyState(props: { title: ReactNode; text?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-4 py-12 text-center">
-      <div className="rounded-full bg-brand/10 p-3 text-brand">
+      <div className="rounded-md bg-brand/10 p-3 text-brand">
         <svg
           aria-hidden
           className="size-6"

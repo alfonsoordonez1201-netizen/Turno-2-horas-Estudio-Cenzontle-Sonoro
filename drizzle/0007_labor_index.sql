@@ -1,0 +1,1 @@
+CREATE INDEX `labor_fault_idx` ON `labor` (`fault`);

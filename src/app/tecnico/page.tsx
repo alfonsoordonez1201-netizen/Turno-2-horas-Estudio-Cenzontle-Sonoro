@@ -71,7 +71,7 @@ export default async function Page() {
                   <fieldset><legend className="text-sm font-semibold">Refacciones compatibles con {r.model}</legend>
                     {(partsFor.get(r.id) ?? []).length === 0 && <p className="text-sm text-zinc-600">No hay refacciones cargadas para este modelo.</p>}
                     {(partsFor.get(r.id) ?? []).map((p) => (
-                      <label key={p.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" name="partIds" value={p.id} className="size-4" disabled={p.stock - p.reserved < 1} /><span className="font-code text-xs text-brand">{p.code}</span> {p.name} · {money(p.price)} · <span className={p.stock - p.reserved < 1 ? 'font-bold text-danger' : 'text-ok-ink'}>{p.stock - p.reserved < 1 ? 'sin stock libre' : `${p.stock - p.reserved} libres`}</span></label>
+                      <label key={p.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" name="partIds" value={p.id} className="size-4" disabled={p.stock - p.reserved < 1} /><span className="font-code text-xs text-brand">{p.code}</span> {p.name} · {money(p.price)} · <span className={p.stock - p.reserved < 1 ? 'font-bold text-danger' : 'text-ok-ink'}>{p.stock - p.reserved < 1 ? 'sin stock libre' : `${p.stock - p.reserved} libres en taller`}</span></label>
                     ))}
                   </fieldset>
                   <fieldset><legend className="text-sm font-semibold">Mano de obra</legend>

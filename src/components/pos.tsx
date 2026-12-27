@@ -6,7 +6,7 @@ import { ActionForm } from '@/components/action-form';
 import { sel } from '@/components/status';
 import type { Outcome } from '@/lib/shop/core';
 
-type Prod = { id: string; sku: string; name: string; category: string; compat: string; price: number; v: number; b: number; r: number };
+type Prod = { id: string; sku: string; name: string; category: string; compat: string; price: number; serial: string | null; v: number; b: number; r: number };
 type Action = (prev: Outcome | null, fd: FormData) => Promise<Outcome>;
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const mx = (n: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: n % 1 ? 2 : 0 }).format(n);
@@ -62,7 +62,7 @@ export function Pos({ products, sale, transfer }: { products: Prod[]; sale: Acti
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{p.name}</span>
                     <span className="block font-code text-xs text-zinc-600">
-                      Vitrina {p.v} · Bodega {p.b} · <span className={p.r ? 'font-bold text-danger' : ''}>Reservado {p.r}</span>
+                      Vitrina {p.v} · Bodega {p.b} · <span className={p.r ? 'font-bold text-danger' : ''}>Reservado {p.r}</span>{p.serial ? ` · Serie ${p.serial}` : ''}
                     </span>
                   </span>
                   <span className="text-right">

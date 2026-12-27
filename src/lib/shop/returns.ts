@@ -18,9 +18,11 @@ export async function requestReturn(p: { commandId: string; orderId: string; ite
     if (!it) throw new DomainError('Ese producto no es de este pedido.');
     const [done] = await db.select({ n: sql<number>`coalesce(sum(qty),0)` }).from(returns).where(and(eq(returns.itemId, it.id), sql`status not in ('Rechazada')`));
     if (p.qty < 1 || p.qty + (done?.n ?? 0) > it.qty) throw new DomainError('La cantidad supera lo que compraste.');
+    const itemId = it.id, bought = it.qty, asked = p.qty; // valores fijos dentro de la subconsulta
     return {
       stmts: [db.insert(returns).values({
-        id: rid, number: sql`(SELECT COALESCE(MAX(number), 3000) + 1 FROM returns)` as unknown as number, orderId: o.id, itemId: it.id, qty: p.qty, status: 'Solicitada', reason: p.reason.trim(),
+        id: rid, // Se vuelve a contar dentro de la escritura: dos solicitudes a la vez no devuelven dos veces la misma unidad.
+        number: sql`CASE WHEN (SELECT COALESCE(SUM(qty), 0) FROM returns WHERE item_id = ${itemId} AND status <> 'Rechazada') + ${asked} <= ${bought} THEN (SELECT COALESCE(MAX(number), 3000) + 1 FROM returns) ELSE NULL END` as unknown as number, orderId: o.id, itemId: it.id, qty: p.qty, status: 'Solicitada', reason: p.reason.trim(),
         unused: 1, packaging: 1, customerUserId: p.userId, channel: o.channel, createdAt: now, updatedAt: now,
       })],
       message: 'Pedimos la devolución. El mostrador la revisa y te avisamos.', events: [{ entity: 'devolucion', entityId: rid, to: 'Solicitada', effect: `Devolución del pedido #${o.number}` }],

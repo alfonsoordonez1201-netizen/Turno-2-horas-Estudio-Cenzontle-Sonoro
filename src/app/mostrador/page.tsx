@@ -17,7 +17,7 @@ export default async function Page() {
   if (g.denied) return <AppPage title="Mostrador" description="Esta pantalla es para el equipo de mostrador."><Card><EmptyState title="No tenés acceso a esta pantalla" text="Entrá con una cuenta de mostrador o administración." /></Card></AppPage>;
   await sweepExpired();
   const [prods, open, props, rets, ready] = await Promise.all([
-    db.select({ id: products.id, sku: products.sku, name: products.name, category: products.category, compat: products.compat, price: products.price, v: products.stockVitrina, b: products.stockBodega, r: products.reserved }).from(products).orderBy(asc(products.name)).limit(200),
+    db.select({ id: products.id, sku: products.sku, name: products.name, category: products.category, compat: products.compat, price: products.price, serial: products.serial, v: products.stockVitrina, b: products.stockBodega, r: products.reserved }).from(products).orderBy(asc(products.name)).limit(200),
     db.select().from(orders).where(inArray(orders.status, ['Pendiente de confirmación', 'Confirmado', 'Preparado'])).orderBy(desc(orders.createdAt)).limit(40),
     db.select().from(proposals).where(and(eq(proposals.type, 'transferencia'), eq(proposals.status, 'pendiente'))).orderBy(desc(proposals.createdAt)).limit(20),
     db.select().from(returns).where(inArray(returns.status, ['Solicitada', 'En revisión', 'Aceptada'])).orderBy(desc(returns.createdAt)).limit(30),
@@ -25,7 +25,7 @@ export default async function Page() {
   ]);
   const ids = open.map((o) => o.id);
   const its = ids.length ? await db.select({ orderId: orderItems.orderId, qty: orderItems.qty, name: products.name, sku: products.sku }).from(orderItems).innerJoin(products, eq(products.id, orderItems.productId)).where(inArray(orderItems.orderId, ids)) : [];
-  const retItems = rets.length ? await db.select({ id: orderItems.id, name: products.name, sku: products.sku }).from(orderItems).innerJoin(products, eq(products.id, orderItems.productId)).where(inArray(orderItems.id, rets.map((r) => r.itemId))) : [];
+  const retItems = rets.length ? await db.select({ id: orderItems.id, name: products.name, sku: products.sku, serial: products.serial }).from(orderItems).innerJoin(products, eq(products.id, orderItems.productId)).where(inArray(orderItems.id, rets.map((r) => r.itemId))) : [];
   const pname = new Map(prods.map((p) => [p.id, p.name]));
   void sql;
 
@@ -91,7 +91,7 @@ export default async function Page() {
               return (
                 <tr key={r.id}>
                   <td className="py-3 pr-3 font-code font-bold">#{r.number}<span className="block text-xs font-normal text-zinc-600">{r.channel}</span></td>
-                  <td className="py-3 pr-3">{r.qty}× {it?.name}<span className="block text-xs text-zinc-600">{r.reason}</span></td>
+                  <td className="py-3 pr-3">{r.qty}× {it?.name}{it?.serial && <span className="block font-code text-xs">Serie {it.serial}</span>}<span className="block text-xs text-zinc-600">{r.reason}</span></td>
                   <td className="hidden py-3 pr-3 sm:table-cell"><StatusBadge status={r.status} />{r.creditNote && <span className="mt-1 block font-code text-xs">{r.creditNote} · {money(r.refundAmount)}</span>}</td>
                   <td className="py-3">
                     <div className="flex flex-wrap gap-2">

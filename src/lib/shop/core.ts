@@ -106,6 +106,9 @@ function friendly(e: unknown): DomainError {
   const msg = String((e as { cause?: { message?: string } })?.cause?.message ?? (e as Error)?.message ?? e);
   if (/_stock_chk|CHECK constraint/i.test(msg)) return new DomainError('Esa unidad la acaban de reservar o vender, mirá la bodega o elegí otra.', 'conflict');
   if (/NOT NULL constraint failed: \w+\.revision/i.test(msg)) return new DomainError('Alguien cambió este registro antes que vos. Recargá la pantalla y volvé a intentar.', 'stale');
+  if (/NOT NULL constraint failed: returns\.number/i.test(msg)) return new DomainError('La cantidad supera lo que compraste: ya hay una devolución por esa unidad.', 'conflict');
+  if (/NOT NULL constraint failed: repair_orders\.number/i.test(msg)) return new DomainError('Ya hay un reclamo de garantía abierto para esta reparación.', 'conflict');
+  if (/NOT NULL constraint failed: proposals\.status/i.test(msg)) return new DomainError('Esa propuesta ya fue resuelta.', 'conflict');
   if (/UNIQUE constraint failed: \w+\.(number|serial)/i.test(msg)) return new DomainError('Se cruzó con otra operación. Volvé a intentar.', 'conflict');
   console.error('command failed', msg);
   return new DomainError('No se pudo completar. No se guardó nada; probá de nuevo.', 'invalid');
@@ -114,9 +117,9 @@ function friendly(e: unknown): DomainError {
 export async function runCommand(cmd: Cmd, handler: () => Promise<Handled>): Promise<Outcome> {
   const now = Date.now();
   const hash = createHash('sha256').update(stable({ t: cmd.type, e: cmd.entityId ?? null, d: cmd.data })).digest('hex');
-  const [prev] = await db.select().from(commands).where(eq(commands.id, cmd.id)).limit(1);
-  if (prev) {
-    if (prev.dataHash !== hash) {
+  const stored_ = () => db.select().from(commands).where(eq(commands.id, cmd.id)).limit(1);
+  const replay = (prev: typeof commands.$inferSelect): Outcome => {
+    if (prev.dataHash !== hash || prev.actor !== cmd.actor) {
       console.log('command id reused with other data', cmd.id);
       return { ok: false, code: 'idempotency', message: 'Ese comando ya se usó con otros datos. Recargá la pantalla.' };
     }
@@ -124,7 +127,9 @@ export async function runCommand(cmd: Cmd, handler: () => Promise<Handled>): Pro
     return prev.status === 'aplicado'
       ? { ok: true, message: stored.message, result: stored.result, replay: true }
       : { ok: false, code: stored.code ?? 'rechazado', message: stored.message, data: stored.data };
-  }
+  };
+  const [prev] = await stored_();
+  if (prev) return replay(prev);
   const reject = async (e: DomainError): Promise<Outcome> => {
     await db
       .insert(commands)
@@ -162,6 +167,9 @@ export async function runCommand(cmd: Cmd, handler: () => Promise<Handled>): Pro
     console.log('command applied', cmd.type, cmd.id);
     return { ok: true, message: h.message, result: h.result };
   } catch (e) {
+    // Si el mismo comando llegó dos veces a la vez, el que perdió devuelve el resultado del que ya se guardó.
+    const [won] = await stored_();
+    if (won) return replay(won);
     return reject(e instanceof DomainError ? e : friendly(e));
   }
 }

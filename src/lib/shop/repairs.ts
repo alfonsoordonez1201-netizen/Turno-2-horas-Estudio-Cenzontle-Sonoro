@@ -31,7 +31,7 @@ export async function createRepair(p: {
   commandId: string; name: string; email: string; phone: string; model: string; fault: string; description: string; photos: string[]; userId?: string | null; actorId: string;
 }): Promise<Outcome> {
   const rid = `rep-${p.commandId}`;
-  const res = await runCommand({ id: p.commandId, type: 'crear_orden_reparacion', entity: 'reparacion', entityId: rid, actor: p.actorId, data: { ...p, commandId: undefined } }, async () => {
+  const res = await runCommand({ id: p.commandId, type: 'crear_orden_reparacion', entity: 'reparacion', entityId: rid, actor: p.actorId, data: { ...p, commandId: undefined, photos: p.photos.length } }, async () => {
     const now = Date.now();
     if (!p.name.trim() || !p.model.trim()) throw new DomainError('Contanos tu nombre y el modelo del celular.');
     if (!(p.fault in FAULTS)) throw new DomainError('Elegí la falla que más se parece.');
@@ -58,7 +58,7 @@ export async function createRepair(p: {
 export type RepairAction = 'diagnosticar' | 'presupuestar' | 'aprobar' | 'iniciar' | 'consumir' | 'listo' | 'entregar' | 'sin_reparacion' | 'sin_respuesta';
 
 export async function repairAction(p: {
-  commandId: string; repairId: string; action: RepairAction; expectedRevision: number; actorId: string; role: string; userId?: string;
+  commandId: string; repairId: string; action: RepairAction; expectedRevision: number; actorId: string; role: string; userId?: string; email?: string;
   diagnosis?: string; partIds?: string[]; laborIds?: string[]; itemId?: string; method?: string;
 }): Promise<Outcome> {
   return runCommand(
@@ -94,7 +94,7 @@ export async function repairAction(p: {
           return { stmts: [set('Presupuestado', { diagnosis: p.diagnosis.trim(), quoteTotal: total }), db.insert(repairItems).values(rows)], message: o.warranty ? 'Garantía: presupuesto sin cargo.' : `Presupuesto de ${money(total)} enviado al cliente.`, events: ev('Presupuestado', `Presupuesto ${money(total)}${o.warranty ? ' (garantía sin cargo)' : ''}`) };
         }
         case 'aprobar': {
-          const mine = p.userId && (o.customerUserId === p.userId);
+          const mine = (p.userId && o.customerUserId === p.userId) || (p.email && o.customerEmail === p.email.toLowerCase());
           need(!!mine || counter); must('Presupuestado');
           return { stmts: [set('Aprobado', { approvedAt: now }), ...partItems.map((i) => db.update(parts).set({ reserved: sql`reserved + ${i.qty}` }).where(eq(parts.id, i.refId)))], message: `Presupuesto aprobado. Reservamos las refacciones de la orden #${o.number}.`, events: ev('Aprobado', `Refacciones reservadas (${partItems.length})`, 'Aprobado por el cliente') };
         }
@@ -147,9 +147,10 @@ export async function requestWarranty(p: { commandId: string; originalId: string
     if (now - o.deliveredAt > WARRANTY_DAYS * 86_400_000) throw new DomainError(`Pasaron más de ${WARRANTY_DAYS} días desde la entrega: ya no cubre la garantía.`);
     const [open] = await db.select({ id: repairOrders.id }).from(repairOrders).where(and(eq(repairOrders.originalRepairId, o.id), sql`status not in ('Entregado','Sin reparación','Sin respuesta')`)).limit(1);
     if (open) throw new DomainError('Ya hay un reclamo de garantía abierto para esta reparación.');
+    const originalId = o.id;
     return {
       stmts: [db.insert(repairOrders).values({
-        id: rid, number: sql`(SELECT COALESCE(MAX(number), 2000) + 1 FROM repair_orders)` as unknown as number, status: 'Recibido', customerUserId: o.customerUserId ?? p.userId,
+        id: rid, number: sql`CASE WHEN EXISTS (SELECT 1 FROM repair_orders WHERE original_repair_id = ${originalId} AND status NOT IN ('Entregado','Sin reparación','Sin respuesta')) THEN NULL ELSE (SELECT COALESCE(MAX(number), 2000) + 1 FROM repair_orders) END` as unknown as number, status: 'Recibido', customerUserId: o.customerUserId ?? p.userId,
         customerName: o.customerName, customerEmail: o.customerEmail, customerPhone: o.customerPhone, model: o.model, fault: o.fault, description: `Garantía de la orden #${o.number}: misma falla.`,
         originalRepairId: o.id, warranty: 1, createdAt: now, updatedAt: now,
       })],

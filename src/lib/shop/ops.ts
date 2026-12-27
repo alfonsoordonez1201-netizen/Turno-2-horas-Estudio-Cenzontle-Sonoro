@@ -1,7 +1,7 @@
 import { and, eq, gt, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { cashClosings, parts, payments, products, purchases, staffRoles } from '@/db/schema';
+import { cashClosings, parts, payments, products, proposals, purchases, staffRoles } from '@/db/schema';
 import { DomainError, dayOf, id, money, r2, runCommand, type Outcome } from './core';
 
 /** Compra recibida: entra a bodega y recalcula el costo promedio ponderado. */
@@ -13,6 +13,7 @@ export async function receivePurchase(p: { commandId: string; kind: 'producto' |
       const [pr] = await db.select().from(products).where(eq(products.id, p.refId)).limit(1);
       if (!pr || !pr.supplierId) throw new DomainError('Producto no encontrado.');
       const on = pr.stockVitrina + pr.stockBodega;
+      if (pr.serial && on + p.qty > 1) throw new DomainError(`${pr.name} tiene número de serie: es una sola unidad.`);
       const avg = r2((pr.avgCost * on + p.unitCost * p.qty) / (on + p.qty));
       return {
         stmts: [
@@ -60,6 +61,21 @@ export async function closeCash(p: { commandId: string; counted: number; reason:
       stmts: [db.insert(cashClosings).values({ id: cid, day: dayOf(now), registered, counted: p.counted, difference: diff, reason: p.reason.trim(), actorId: p.actorId, createdAt: now })],
       message: diff === 0 ? 'Caja cerrada, sin diferencias.' : `Caja cerrada con diferencia de ${money(diff)}.`,
       events: [{ entity: 'caja', entityId: cid, effect: `Registrado ${money(registered)} · contado ${money(p.counted)} · diferencia ${money(diff)}`, reason: p.reason }],
+    };
+  });
+}
+
+/** Corrección autorizada de un cierre: se guarda aparte y ligada; el cierre y los cobros no se tocan. */
+export async function adjustClosing(p: { commandId: string; closingId: string; amount: number; note: string; actorId: string }): Promise<Outcome> {
+  return runCommand({ id: p.commandId, type: 'ajustar_cierre', entity: 'caja', entityId: p.closingId, actor: p.actorId, data: { a: p.amount, n: p.note } }, async () => {
+    const now = Date.now();
+    const [c] = await db.select().from(cashClosings).where(eq(cashClosings.id, p.closingId)).limit(1);
+    if (!c) throw new DomainError('No encontramos ese cierre.');
+    if (!p.amount || !p.note.trim()) throw new DomainError('Poné el monto del ajuste y el motivo.');
+    return {
+      stmts: [db.insert(proposals).values({ id: `aj-${p.commandId}`, type: 'ajuste_cierre', entity: 'caja', entityId: c.id, amount: r2(p.amount), note: p.note.trim(), status: 'aplicada', proposedBy: p.actorId, reviewedBy: p.actorId, createdAt: now, updatedAt: now })],
+      message: `Ajuste de ${money(p.amount)} guardado, ligado al cierre del ${c.day}.`,
+      events: [{ entity: 'caja', entityId: c.id, effect: `Ajuste vinculado de ${money(p.amount)}`, reason: p.note.trim() }],
     };
   });
 }

@@ -16,11 +16,12 @@ const DAY = 86_400_000;
 export default async function Page() {
   const { user } = await guard(['cliente', 'admin', 'mostrador', 'tecnico', 'reparto']);
   await sweepExpired();
-  const email = user.email.toLowerCase();
+  // El correo solo cuenta si está confirmado.
+  const email = user.emailVerified ? user.email.toLowerCase() : null;
   // Solo lo propio: por cuenta o por el correo con el que compró.
   const [myOrders, myRepairs] = await Promise.all([
-    db.select().from(orders).where(or(eq(orders.customerUserId, user.id), eq(orders.customerEmail, email))).orderBy(desc(orders.createdAt)).limit(30),
-    db.select().from(repairOrders).where(or(eq(repairOrders.customerUserId, user.id), eq(repairOrders.customerEmail, email))).orderBy(desc(repairOrders.createdAt)).limit(30),
+    db.select().from(orders).where(or(eq(orders.customerUserId, user.id), email ? eq(orders.customerEmail, email) : undefined)).orderBy(desc(orders.createdAt)).limit(30),
+    db.select().from(repairOrders).where(or(eq(repairOrders.customerUserId, user.id), email ? eq(repairOrders.customerEmail, email) : undefined)).orderBy(desc(repairOrders.createdAt)).limit(30),
   ]);
   const oIds = myOrders.map((o) => o.id);
   const rIds = myRepairs.map((r) => r.id);

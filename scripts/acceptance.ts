@@ -3,7 +3,9 @@ import { eq, like, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { commands, events, orderItems, orders, payments, products, returns } from '@/db/schema';
+import { runCommand } from '@/lib/shop/core';
 import { nextDays, createOrder, transitionOrder } from '@/lib/shop/orders';
+import { salesRows, totals } from '@/lib/shop/reports';
 import { reviewReturn } from '@/lib/shop/returns';
 import { requestReturn } from '@/lib/shop/returns';
 
@@ -21,6 +23,8 @@ async function cleanup() {
     await db.delete(orders).where(eq(orders.id, o.id));
   }
   await db.delete(events).where(like(events.commandId, 'acc-%'));
+  await db.delete(events).where(like(events.commandId, 'venc-ped-acc-%'));
+  await db.delete(commands).where(like(commands.id, 'venc-ped-acc-%'));
   await db.delete(commands).where(like(commands.id, 'acc-%'));
 }
 await cleanup();
@@ -86,5 +90,39 @@ const [x, y] = await Promise.all([web('acc-13'), counter('acc-14')]);
 ok([x.ok, y.ok].filter(Boolean).length === 1, `carrera por la última unidad: web=${x.ok} mostrador=${y.ok}; el que pierde ve: ${(x.ok ? y : x).message}`);
 await cleanup();
 await reset();
-await db.run(sql`select 1`);
+// 6) último serial: un solo canal confirma y la devolución no duplica nada
+const S = 'prd-sd-256';
+const [before] = await db.select().from(products).where(eq(products.id, S));
+const serial = async () => (await db.select().from(products).where(eq(products.id, S)))[0];
+await db.update(products).set({ stockVitrina: 1, stockBodega: 0, reserved: 0 }).where(eq(products.id, S));
+const sell = (cmd: string) => createOrder({ commandId: cmd, channel: 'mostrador', items: [{ productId: S, qty: 1 }], name: 'Cliente', email: 'cliente@taller-demo.mx', phone: '', address: '', userId: 'usr-cliente', actorId: 'usr-mostrador' });
+const [m, n] = await Promise.all([sell('acc-20'), sell('acc-21')]);
+ok([m.ok, n.ok].filter(Boolean).length === 1, `serie ${before.serial}: solo una venta confirma; la otra ve: ${(m.ok ? n : m).message}`);
+const sid = m.ok ? 'ped-acc-20' : 'ped-acc-21';
+const [si] = await db.select().from(orderItems).where(eq(orderItems.orderId, sid));
+const ask = (cmd: string) => requestReturn({ commandId: cmd, orderId: sid, itemId: si.id, qty: 1, reason: 'Sin usar', unused: true, packaging: true, userId: 'usr-cliente', email: 'cliente@taller-demo.mx' });
+const [q1, q2] = await Promise.all([ask('acc-22'), ask('acc-23')]);
+const open = await db.select().from(returns).where(eq(returns.orderId, sid));
+ok([q1.ok, q2.ok].filter(Boolean).length === 1 && open.length === 1 && open[0].status === 'Solicitada', 'dos devoluciones a la vez: queda una sola, en «Solicitada»');
+ok((await serial()).stockVitrina + (await serial()).stockBodega === 0, 'el stock no sube hasta que se revisa');
+await db.update(products).set({ stockVitrina: before.stockVitrina, stockBodega: before.stockBodega, reserved: before.reserved }).where(eq(products.id, S));
+// 7) error a mitad de una operación: no queda ninguna escritura
+await cleanup();
+await reset();
+const bad = await runCommand({ id: 'acc-30', type: 'prueba_rollback', entity: 'producto', entityId: P, actor: 'sistema', data: {} }, async () => ({
+  stmts: [db.update(products).set({ stockBodega: 5 }).where(eq(products.id, P)), db.update(products).set({ reserved: 99 }).where(eq(products.id, P))],
+  message: 'no debe aplicarse', events: [{ entity: 'producto', entityId: P, effect: 'no debe quedar' }],
+}));
+const s3 = await stock();
+const ev30 = await db.select().from(events).where(eq(events.commandId, 'acc-30'));
+ok(!bad.ok && s3.stockBodega === 0 && s3.reserved === 0 && ev30.length === 0, 'error intermedio: se deshizo todo');
+// 8) el mismo comando enviado dos veces a la vez
+const [t1, t2] = await Promise.all([counter('acc-31'), counter('acc-31')]);
+ok(t1.ok && t2.ok && (await db.select().from(orders).where(eq(orders.id, 'ped-acc-31'))).length === 1, 'mismo comando a la vez: un efecto y el mismo resultado');
+// 9) el informe cuadra con los cobros menos los reembolsos
+const rows = await salesRows(30);
+const [sum] = await db.select({ t: sql<number>`round(coalesce(sum(amount), 0), 2)` }).from(payments).where(sql`created_at >= ${Date.now() - 30 * 86_400_000}`);
+ok(totals(rows).venta === sum.t, `informe ${totals(rows).venta} = cobros − reembolsos ${sum.t}`);
+await cleanup();
+await reset();
 console.log('listo, datos de prueba limpiados');

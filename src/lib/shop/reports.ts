@@ -1,22 +1,51 @@
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { orderItems, orders, products, repairOrders, returns } from '@/db/schema';
+import { orderItems, orders, payments, products, repairOrders, returns } from '@/db/schema';
 import { dayOf, r2 } from './core';
 
-export type SaleRow = { tipo: string; numero: number; fecha: string; canal: string; venta: number; entrega: number; costo: number; margen: number };
+export type SaleRow = { tipo: 'Cobro' | 'Reembolso' | 'Sin cargo'; numero: string; fecha: string; canal: string; medio: string; monto: number; entrega: number; costo: number; margen: number };
 
-/** Ventas cerradas del período: una fila por pedido y por reparación entregada. Margen = costo congelado el día de la venta. */
+/**
+ * Una fila por cobro o reembolso del período: la suma de `monto` es la venta neta (cobros menos reembolsos).
+ * Margen = monto − envío − costo del día del cobro; en un reembolso el costo vuelve solo si la pieza vuelve a stock.
+ */
 export async function salesRows(days: number): Promise<SaleRow[]> {
   const since = Date.now() - days * 86_400_000;
-  const [os, rs] = await Promise.all([
-    db.select().from(orders).where(and(inArray(orders.status, ['Entregado', 'Retirado']), gte(orders.deliveredAt, since))).orderBy(desc(orders.deliveredAt)).limit(5000),
-    db.select().from(repairOrders).where(and(eq(repairOrders.status, 'Entregado'), gte(repairOrders.deliveredAt, since))).orderBy(desc(repairOrders.deliveredAt)).limit(5000),
+  const [pays, free] = await Promise.all([
+    db
+      .select({ at: payments.createdAt, amount: payments.amount, method: payments.method, channel: payments.channel, returnId: payments.returnId, repairId: payments.repairId, oNumber: orders.number, fee: orders.deliveryFee, oCost: orders.costTotal, rNumber: repairOrders.number, rCost: repairOrders.costTotal, retQty: returns.qty, disposition: returns.disposition, unitCost: orderItems.unitCost })
+      .from(payments)
+      .leftJoin(orders, eq(orders.id, payments.orderId))
+      .leftJoin(repairOrders, eq(repairOrders.id, payments.repairId))
+      .leftJoin(returns, eq(returns.id, payments.returnId))
+      .leftJoin(orderItems, eq(orderItems.id, returns.itemId))
+      .where(gte(payments.createdAt, since))
+      .orderBy(desc(payments.createdAt))
+      .limit(5000),
+    // Entregas en garantía: no hay cobro, pero su costo sí pesa en el margen.
+    db.select().from(repairOrders).where(and(eq(repairOrders.status, 'Entregado'), gte(repairOrders.deliveredAt, since), eq(repairOrders.quoteTotal, 0))).limit(5000),
   ]);
-  return [
-    ...os.map((o) => ({ tipo: 'Pedido', numero: o.number, fecha: dayOf(o.deliveredAt!), canal: o.channel, venta: r2(o.total - o.deliveryFee), entrega: o.deliveryFee, costo: o.costTotal, margen: o.marginFrozen })),
-    ...rs.map((r) => ({ tipo: 'Reparación', numero: r.number, fecha: dayOf(r.deliveredAt!), canal: 'taller', venta: r.quoteTotal, entrega: 0, costo: r.costTotal, margen: r2(r.quoteTotal - r.costTotal) })),
-  ].sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+  const rows: SaleRow[] = pays.map((p) => {
+    const refund = p.returnId != null;
+    const entrega = refund || p.repairId ? 0 : (p.fee ?? 0);
+    const costo = r2(refund ? (p.disposition === 'stock' ? -(p.unitCost ?? 0) * (p.retQty ?? 0) : 0) : p.repairId ? (p.rCost ?? 0) : (p.oCost ?? 0));
+    return { tipo: refund ? 'Reembolso' : 'Cobro', numero: p.repairId ? `R${p.rNumber}` : `#${p.oNumber}`, fecha: dayOf(p.at), canal: p.channel, medio: p.method, monto: p.amount, entrega, costo, margen: r2(p.amount - entrega - costo) };
+  });
+  for (const r of free) rows.push({ tipo: 'Sin cargo', numero: `R${r.number}`, fecha: dayOf(r.deliveredAt!), canal: 'taller', medio: '', monto: 0, entrega: 0, costo: r.costTotal, margen: r2(-r.costTotal) });
+  return rows.sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+}
+
+/** Totales de un conjunto de filas; el porcentaje y el promedio son null cuando no hay con qué calcularlos. */
+export function totals(rows: SaleRow[]) {
+  const sum = (f: (r: SaleRow) => number) => r2(rows.reduce((a, r) => a + f(r), 0));
+  const cobros = rows.filter((r) => r.tipo === 'Cobro');
+  const venta = sum((r) => r.monto), margen = sum((r) => r.margen), base = r2(venta - sum((r) => r.entrega));
+  return {
+    venta, margen, operaciones: cobros.length, devuelto: r2(-sum((r) => (r.tipo === 'Reembolso' ? r.monto : 0))),
+    margenPct: base > 0 ? r2((margen / base) * 100) : null,
+    ticket: cobros.length ? r2(cobros.reduce((a, r) => a + r.monto, 0) / cobros.length) : null,
+  };
 }
 
 export type RotRow = { sku: string; producto: string; vendidas: number; stock: number; rotacion: number | null };
@@ -43,14 +72,5 @@ export async function returnRows(days: number): Promise<RetRow[]> {
 
 export function byChannel(rows: SaleRow[], rets: RetRow[]) {
   const chans = [...new Set([...rows.map((r) => r.canal), ...rets.map((r) => r.canal)])];
-  return chans.map((c) => {
-    const s = rows.filter((r) => r.canal === c);
-    const venta = r2(s.reduce((a, r) => a + r.venta, 0));
-    const margen = r2(s.reduce((a, r) => a + r.margen, 0));
-    const dv = rets.filter((r) => r.canal === c);
-    return {
-      canal: c, operaciones: s.length, venta, margen, margenPct: venta > 0 ? r2((margen / venta) * 100) : null, ticket: s.length ? r2(venta / s.length) : null,
-      devoluciones: dv.length, devuelto: r2(dv.filter((r) => r.estado === 'Cambio realizado').reduce((a, r) => a + (r.monto ?? 0), 0)),
-    };
-  });
+  return chans.map((c) => ({ canal: c, ...totals(rows.filter((r) => r.canal === c)), devoluciones: rets.filter((r) => r.canal === c).length }));
 }

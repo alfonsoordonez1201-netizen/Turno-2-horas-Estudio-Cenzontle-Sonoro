@@ -6,7 +6,7 @@ import { totalum } from 'totalum-sdk';
 import { currentSession } from '@/lib/auth';
 import { roleOf, type Outcome, type Role } from '@/lib/shop/core';
 import { authorizeDiscount, createOrder, proposeTransfer, resolveProposal, transitionOrder, type OrderAction } from '@/lib/shop/orders';
-import { closeCash, receivePurchase, setStaffRole } from '@/lib/shop/ops';
+import { adjustClosing, closeCash, receivePurchase, setStaffRole } from '@/lib/shop/ops';
 import { createRepair, repairAction, requestWarranty, type RepairAction } from '@/lib/shop/repairs';
 import { requestReturn, reviewReturn, type ReturnAction } from '@/lib/shop/returns';
 
@@ -25,6 +25,8 @@ async function who(roles?: Role[]): Promise<Who> {
   if (roles && !roles.includes(role)) return { error: fail('Esta pantalla no corresponde a tu rol.') };
   return { user: session.user, role };
 }
+/** Un correo sin confirmar no da acceso a nada: cualquiera podría registrarse con el de otra persona. */
+const mail = (u: { email: string; emailVerified?: boolean | null }) => (u.emailVerified ? u.email : '');
 const done = (o: Outcome, ...paths: string[]) => {
   if (o.ok) for (const p of ['/', ...paths]) revalidatePath(p);
   return o;
@@ -121,7 +123,7 @@ export async function repairStep(_p: State, fd: FormData): Promise<Outcome> {
   if (w.error) return w.error;
   return done(
     await repairAction({
-      commandId: cid(fd), repairId: s(fd, 'repairId'), action: s(fd, 'action') as RepairAction, expectedRevision: rev(fd), actorId: w.user.id, role: w.role, userId: w.user.id,
+      commandId: cid(fd), repairId: s(fd, 'repairId'), action: s(fd, 'action') as RepairAction, expectedRevision: rev(fd), actorId: w.user.id, role: w.role, userId: w.user.id, email: mail(w.user),
       diagnosis: s(fd, 'diagnosis'), partIds: fd.getAll('partIds').map(String), laborIds: fd.getAll('laborIds').map(String), itemId: s(fd, 'itemId'), method: s(fd, 'method'),
     }),
     '/tecnico', '/portal', '/mostrador', '/admin',
@@ -131,14 +133,14 @@ export async function repairStep(_p: State, fd: FormData): Promise<Outcome> {
 export async function warrantyRequest(_p: State, fd: FormData): Promise<Outcome> {
   const w = await who();
   if (w.error) return w.error;
-  return done(await requestWarranty({ commandId: cid(fd), originalId: s(fd, 'repairId'), userId: w.user.id, email: w.user.email }), '/portal', '/tecnico');
+  return done(await requestWarranty({ commandId: cid(fd), originalId: s(fd, 'repairId'), userId: w.user.id, email: mail(w.user) }), '/portal', '/tecnico');
 }
 
 export async function returnRequest(_p: State, fd: FormData): Promise<Outcome> {
   const w = await who();
   if (w.error) return w.error;
   return done(
-    await requestReturn({ commandId: cid(fd), orderId: s(fd, 'orderId'), itemId: s(fd, 'itemId'), qty: Math.floor(n(fd, 'qty')) || 1, reason: s(fd, 'reason'), unused: s(fd, 'unused') === 'on', packaging: s(fd, 'packaging') === 'on', userId: w.user.id, email: w.user.email }),
+    await requestReturn({ commandId: cid(fd), orderId: s(fd, 'orderId'), itemId: s(fd, 'itemId'), qty: Math.floor(n(fd, 'qty')) || 1, reason: s(fd, 'reason'), unused: s(fd, 'unused') === 'on', packaging: s(fd, 'packaging') === 'on', userId: w.user.id, email: mail(w.user) }),
     '/portal', '/mostrador', '/admin',
   );
 }
@@ -164,6 +166,12 @@ export async function cashClose(_p: State, fd: FormData): Promise<Outcome> {
   const w = await who(['mostrador', 'admin']);
   if (w.error) return w.error;
   return done(await closeCash({ commandId: cid(fd), counted: n(fd, 'counted'), reason: s(fd, 'reason'), actorId: w.user.id }), '/admin', '/mostrador');
+}
+
+export async function closingAdjust(_p: State, fd: FormData): Promise<Outcome> {
+  const w = await who(['admin']);
+  if (w.error) return w.error;
+  return done(await adjustClosing({ commandId: cid(fd), closingId: s(fd, 'closingId'), amount: n(fd, 'amount'), note: s(fd, 'note'), actorId: w.user.id }), '/admin');
 }
 
 export async function assignRole(_p: State, fd: FormData): Promise<Outcome> {

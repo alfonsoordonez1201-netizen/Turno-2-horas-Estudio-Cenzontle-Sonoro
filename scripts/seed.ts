@@ -178,7 +178,7 @@ for (const r of RP_) if (['Aprobado', 'En reparación'].includes(r.st)) for (con
 await ins(products, prodRows.map((p, i) => {
   const [v, b] = prodStock(p, i);
   const res = reserved.get(p[0]) ?? 0;
-  return { id: pid(p[0]), sku: p[0], name: p[1], category: p[2], compat: p[3], price: p[4], avgCost: p[5], stockVitrina: v + (res > v + b ? res : 0), stockBodega: b, reserved: res, stockMin: p[6], supplierId: 'sup-a', createdAt: ago(2000 - i) };
+  return { id: pid(p[0]), sku: p[0], name: p[1], category: p[2], compat: p[3], price: p[4], avgCost: p[5], stockVitrina: v + (res > v + b ? res : 0), stockBodega: b, reserved: res, ...(p[0] === 'SD-256' ? { serial: 'SN-SD256-000871', stockVitrina: 1, stockBodega: 0 } : {}), stockMin: p[6], supplierId: 'sup-a', createdAt: ago(2000 - i) };
 }));
 await ins(parts, partRows.map((r, i) => ({ id: partId(r[0]), code: r[0], name: r[1], compat: r[2], price: r[3], avgCost: r[4], stock: Math.max(partReserved.get(r[0]) ?? 0, r[5] - (i % 3 === 0 ? 3 : 0)) + (partReserved.get(r[0]) ?? 0), reserved: partReserved.get(r[0]) ?? 0, supplierId: 'sup-b' })));
 await ins(labor, [

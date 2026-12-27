@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 
-import { assignRole, cashClose, discountDecision, proposalDecision, purchaseReceive } from '@/app/actions/shop';
+import { assignRole, cashClose, closingAdjust, discountDecision, proposalDecision, purchaseReceive } from '@/app/actions/shop';
 import { ActionForm } from '@/components/action-form';
 import { CopyText } from '@/components/copy-text';
 import { Act, StatusBadge, Table, sel } from '@/components/status';
@@ -12,7 +12,7 @@ import { ROLE_LABEL, dateTime, money, userName, type Role } from '@/lib/shop/cor
 import { guard } from '@/lib/shop/guard';
 import { sweepExpired } from '@/lib/shop/orders';
 import { cashSinceLastClosing } from '@/lib/shop/ops';
-import { byChannel, returnRows, rotationRows, salesRows } from '@/lib/shop/reports';
+import { byChannel, returnRows, rotationRows, salesRows, totals } from '@/lib/shop/reports';
 
 export const metadata = { title: 'Administración' };
 const TABS = [['descuentos', 'Descuentos'], ['caja', 'Cierre de caja'], ['informes', 'Informes'], ['compras', 'Compras'], ['registro', 'Registro'], ['equipo', 'Equipo']] as const;
@@ -70,6 +70,7 @@ async function Cash() {
     db.select().from(cashClosings).orderBy(desc(cashClosings.createdAt)).limit(10),
     db.select().from(proposals).where(and(eq(proposals.type, 'ajuste_cierre'), eq(proposals.status, 'pendiente'))).limit(20),
   ]);
+  const done = closings.length ? await db.select().from(proposals).where(and(eq(proposals.status, 'aplicada'), eq(proposals.type, 'ajuste_cierre'), inArray(proposals.entityId, closings.map((c) => c.id)))).limit(100) : [];
   return (
     <>
       <Card title="Cerrar caja">
@@ -104,6 +105,17 @@ async function Cash() {
             ))}
           </Table>
         )}
+        {closings.length > 0 && (
+          <div className="mt-4 border-t border-zinc-200 pt-3">
+            {done.map((a) => <p key={a.id} className="text-sm">Ajuste del cierre {closings.find((c) => c.id === a.entityId)?.day}: <b className="font-code">{money(a.amount)}</b> · {a.note}</p>)}
+            <ActionForm action={closingAdjust} className="mt-2 flex flex-wrap items-center gap-2">
+              <select name="closingId" className={sel} aria-label="Cierre a corregir">{closings.map((c) => <option key={c.id} value={c.id}>{c.day} · diferencia {money(c.difference)}</option>)}</select>
+              <input name="amount" type="number" step="0.01" required placeholder="Monto (+/−)" className={`${sel} w-32`} aria-label="Monto del ajuste" />
+              <input name="note" required placeholder="Motivo" className={sel} aria-label="Motivo del ajuste" />
+              <button className="min-h-10 rounded-md bg-brand px-3 text-sm font-bold text-white">Guardar ajuste</button>
+            </ActionForm>
+          </div>
+        )}
       </Card>
     </>
   );
@@ -112,8 +124,7 @@ async function Cash() {
 async function Reports({ days }: { days: number }) {
   const [sales, rot, rets] = await Promise.all([salesRows(days), rotationRows(days), returnRows(days)]);
   const ch = byChannel(sales, rets);
-  const tv = sales.reduce((a, r) => a + r.venta, 0);
-  const tm = sales.reduce((a, r) => a + r.margen, 0);
+  const all = totals(sales);
   const pct = (n: number | null) => (n == null ? '—' : `${n.toLocaleString('es-MX')}%`);
   return (
     <>
@@ -123,21 +134,21 @@ async function Reports({ days }: { days: number }) {
       {!sales.length && !rets.length ? <Card><EmptyState title="Sin datos en este período" text="Cuando haya ventas cerradas, acá ves ventas, margen, rotación y devoluciones por canal." /></Card> : (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Stat label="Ventas" value={money(tv)} hint={`${sales.length} operaciones, sin costo de entrega`} />
-            <Stat label="Margen" value={money(tm)} hint={tv > 0 ? `${pct(Math.round((tm / tv) * 1000) / 10)} de las ventas` : 'Sin datos'} />
-            <Stat label="Devoluciones" value={String(rets.length)} hint={`${money(rets.filter((r) => r.estado === 'Cambio realizado').reduce((a, r) => a + (r.monto ?? 0), 0))} devueltos`} />
+            <Stat label="Ventas netas" value={sales.length ? money(all.venta) : '—'} hint={sales.length ? `${all.operaciones} cobros menos ${money(all.devuelto)} de reembolsos` : 'Sin datos'} />
+            <Stat label="Margen" value={sales.length ? money(all.margen) : '—'} hint={all.margenPct == null ? 'Sin datos' : `${pct(all.margenPct)} de las ventas sin envío`} />
+            <Stat label="Devoluciones" value={String(rets.length)} hint={all.devuelto ? `${money(all.devuelto)} devueltos` : 'Sin reembolsos'} />
           </div>
-          <Card title="Por canal" action={<span className="flex gap-2"><a className="text-sm font-bold text-brand underline" href={`/api/export?report=ventas&days=${days}`}>CSV ventas y margen</a></span>}>
+          <Card title="Por canal" action={<span className="flex gap-2"><a className="text-sm font-bold text-brand underline" href={`/api/export?report=ventas&days=${days}`}>CSV cobros y margen</a></span>}>
             <Table head={['Canal', 'Ventas', 'Margen', 'Margen %', 'Operaciones', 'Ticket', 'Devoluciones']}>
               {ch.map((c) => (
                 <tr key={c.canal}><td className="py-2 pr-3 font-semibold">{CHAN[c.canal] ?? c.canal}</td><td className="py-2 pr-3 font-code">{money(c.venta)}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{money(c.margen)}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{pct(c.margenPct)}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{c.operaciones}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{c.ticket == null ? '—' : money(c.ticket)}</td><td className="hidden py-2 font-code sm:table-cell">{c.devoluciones} · {money(c.devuelto)}</td></tr>
               ))}
             </Table>
           </Card>
-          <Card title={`Detalle de ventas (${sales.length} filas, las mismas del CSV)`}>
-            <Table head={['Número', 'Venta', 'Fecha', 'Canal', 'Costo', 'Margen']}>
-              {sales.slice(0, 60).map((r) => (
-                <tr key={r.tipo + r.numero}><td className="py-2 pr-3 font-code">{r.tipo === 'Pedido' ? '#' : 'R'}{r.numero}</td><td className="py-2 pr-3 font-code">{money(r.venta)}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{r.fecha}</td><td className="hidden py-2 pr-3 sm:table-cell">{CHAN[r.canal] ?? r.canal}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{money(r.costo)}</td><td className="hidden py-2 font-code sm:table-cell">{money(r.margen)}</td></tr>
+          <Card title={`Cobros y reembolsos (${sales.length} filas, las mismas del CSV)`}>
+            <Table head={['Número', 'Monto', 'Tipo', 'Fecha', 'Canal', 'Margen']}>
+              {sales.slice(0, 60).map((r, i) => (
+                <tr key={i}><td className="py-2 pr-3 font-code">{r.numero}<span className="block text-xs text-zinc-600 sm:hidden">{r.tipo}</span></td><td className="py-2 pr-3 font-code">{money(r.monto)}</td><td className="hidden py-2 pr-3 sm:table-cell">{r.tipo}</td><td className="hidden py-2 pr-3 font-code sm:table-cell">{r.fecha}</td><td className="hidden py-2 pr-3 sm:table-cell">{CHAN[r.canal] ?? r.canal}</td><td className="hidden py-2 font-code sm:table-cell">{money(r.margen)}</td></tr>
               ))}
             </Table>
             {sales.length > 60 && <p className="mt-2 text-xs text-zinc-600">Se muestran 60; el CSV trae las {sales.length}.</p>}

@@ -73,7 +73,7 @@ export async function sweepExpired(): Promise<number> {
   let n = 0;
   for (const o of due) {
     const res = await runCommand(
-      { id: `venc-${o.id}-${o.revision}`, type: 'vencer_pedido', entity: 'pedido', entityId: o.id, actor: 'sistema', expectedRevision: o.revision, data: { id: o.id } },
+      { id: `venc-${o.id}-${o.revision}-${Math.floor(now / 3_600_000)}`, type: 'vencer_pedido', entity: 'pedido', entityId: o.id, actor: 'sistema', expectedRevision: o.revision, data: { id: o.id } },
       async () => {
         const items = await db.select().from(orderItems).where(eq(orderItems.orderId, o.id));
         return {
@@ -204,13 +204,23 @@ export async function transitionOrder(p: {
       const method = ['efectivo', 'tarjeta', 'transferencia'].includes(p.method ?? '') ? p.method! : 'efectivo';
       const set = (to: string, extra: Record<string, unknown> = {}) =>
         db.update(orders).set({ status: to, revision: nextRev(p.expectedRevision), updatedAt: now, ...extra }).where(eq(orders.id, o.id));
-      const takeAll = () => items.map((i) => takeP(i.productId, i.qty, true));
+      // El costo que cuenta para el margen es el promedio del día en que se cobra, no el del día del pedido.
+      const orderId = o.id; // valor fijo (no columna) dentro de las subconsultas
+      const freezeCost = () => [
+        db.update(orderItems).set({ unitCost: sql`(select avg_cost from products where products.id = order_items.product_id)` }).where(eq(orderItems.orderId, o.id)),
+        db.update(orders).set({
+          costTotal: sql`(select round(sum(unit_cost * qty), 2) from order_items where order_id = ${orderId})`,
+          marginFrozen: sql`round(total - delivery_fee - (select sum(unit_cost * qty) from order_items where order_id = ${orderId}), 2)`,
+        }).where(eq(orders.id, o.id)),
+      ];
+      const takeAll = () => [...freezeCost(), ...items.map((i) => takeP(i.productId, i.qty, true))];
       const markTaken = () => db.update(orderItems).set({ takenFromStock: 1 }).where(eq(orderItems.orderId, o.id));
       const pay = () => db.insert(payments).values({ id: id('pay'), orderId: o.id, channel: o.channel, method, amount: o.total, actorId: p.actorId, createdAt: now });
       const ev = (to: string, effect: string, reason = ''): Ev[] => [{ entity: 'pedido', entityId: o.id, from, to, effect, reason }];
       switch (p.action) {
         case 'confirmar':
           need(isCounter); must('Pendiente de confirmación');
+          if (o.expiresAt && o.expiresAt < now) throw new DomainError('El pedido venció: pasaron 24 h sin confirmar.');
           if (o.discountStatus === 'pendiente') throw new DomainError('El descuento todavía espera autorización de administración.');
           return { stmts: [set('Confirmado', { expiresAt: null })], message: `Pedido #${o.number} confirmado.`, events: ev('Confirmado', 'Reserva confirmada') };
         case 'preparar': {
@@ -303,7 +313,7 @@ export async function resolveProposal(p: { commandId: string; proposalId: string
     const [pr] = await db.select().from(proposals).where(eq(proposals.id, p.proposalId)).limit(1);
     if (!pr || pr.status !== 'pendiente') throw new DomainError('Esa propuesta ya fue resuelta.');
     if (pr.proposedBy === p.actorId && p.apply) throw new DomainError('Otra persona tiene que revisar la propuesta.', 'forbidden');
-    const set = db.update(proposals).set({ status: p.apply ? 'aplicada' : 'rechazada', reviewedBy: p.actorId, reviewNote: p.note ?? '', updatedAt: now }).where(and(eq(proposals.id, pr.id), eq(proposals.status, 'pendiente')));
+    const set = db.update(proposals).set({ status: sql`CASE WHEN status = 'pendiente' THEN ${p.apply ? 'aplicada' : 'rechazada'} ELSE NULL END`, reviewedBy: p.actorId, reviewNote: p.note ?? '', updatedAt: now }).where(eq(proposals.id, pr.id));
     const stmts: BatchItem<'sqlite'>[] = [set];
     if (p.apply && pr.type === 'transferencia')
       stmts.push(db.update(products).set({ stockBodega: sql`stock_bodega - ${pr.qty}`, stockVitrina: sql`stock_vitrina + ${pr.qty}` }).where(eq(products.id, pr.entityId)));
